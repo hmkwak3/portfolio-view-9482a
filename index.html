@@ -9,49 +9,81 @@
   <style>
     body { margin: 0; font-family: sans-serif; display: flex; flex-direction: column; height: 100vh; background: #f5f5f5; }
     #viewer { flex: 1; background: #fff; max-width: 900px; width: 100%; margin: 0 auto; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-    #nav { display: flex; justify-content: center; gap: 20px; padding: 12px; background: #222; color: #fff; }
+    #nav { display: flex; justify-content: center; align-items: center; gap: 15px; padding: 12px; background: #222; color: #fff; }
     button { padding: 8px 20px; font-size: 15px; cursor: pointer; border: none; border-radius: 4px; background: #444; color: #fff; }
     button:hover { background: #666; }
+    #status { font-size: 13px; color: #0f0; }
   </style>
 </head>
 <body>
   <div id="viewer"></div>
   <div id="nav">
-    <button id="prev">◀ 이전 페이지</button>
-    <button id="next">다음 페이지 ▶</button>
+    <button id="prev">◀ 이전</button>
+    <span id="status">로딩 중...</span>
+    <button id="next">다음 ▶</button>
   </div>
   <script>
-    var book = ePub("dlr.epub");
-    var rendition = book.renderTo("viewer", {
-      width: "100%",
-      height: "100%",
-      allowScriptedContent: true
-    });
+    var mp4Map = {};
 
-    // EPUB 내부의 video/source 태그를 찾아 실제 재생 가능한 Blob URL로 교체
-    rendition.hooks.content.register(function(contents) {
-      var doc = contents.document;
-      var videos = doc.querySelectorAll("video, source");
-      videos.forEach(function(el) {
-        var src = el.getAttribute("src");
-        if (src && !src.startsWith("http") && !src.startsWith("blob:")) {
-          var resolvedPath = contents.section.canonical(src);
-          book.archive.createUrl(resolvedPath).then(function(blobUrl) {
-            el.setAttribute("src", blobUrl);
-            if (el.tagName.toLowerCase() === "source" && el.parentElement) {
-              el.parentElement.load();
-            } else {
-              el.load();
+    fetch("dlr.epub")
+      .then(res => res.arrayBuffer())
+      .then(buffer => JSZip.loadAsync(buffer))
+      .then(async zip => {
+        const files = Object.keys(zip.files);
+        for (const path of files) {
+          if (path.toLowerCase().endsWith(".mp4")) {
+            const blob = await zip.files[path].async("blob");
+            const videoBlob = new Blob([blob], { type: "video/mp4" });
+            const url = URL.createObjectURL(videoBlob);
+            const fileName = decodeURIComponent(path.split("/").pop()).toLowerCase();
+            mp4Map[fileName] = url;
+          }
+        }
+        document.getElementById("status").textContent = "MP4 " + Object.keys(mp4Map).length + "개 감지됨";
+        initBook(buffer);
+      })
+      .catch(err => {
+        document.getElementById("status").textContent = "오류: " + err.message;
+      });
+
+    function initBook(buffer) {
+      var book = ePub(buffer);
+      var rendition = book.renderTo("viewer", {
+        width: "100%",
+        height: "100%",
+        allowScriptedContent: true
+      });
+
+      rendition.hooks.content.register(function(contents) {
+        var doc = contents.document;
+        var videos = doc.querySelectorAll("video");
+        videos.forEach(function(video) {
+          video.setAttribute("controls", "controls");
+          video.setAttribute("playsinline", "playsinline");
+          video.style.maxWidth = "100%";
+
+          var src = video.getAttribute("src");
+          if (src) {
+            var name = decodeURIComponent(src.split("/").pop().split("?")[0]).toLowerCase();
+            if (mp4Map[name]) video.src = mp4Map[name];
+          }
+
+          var sources = video.querySelectorAll("source");
+          sources.forEach(function(source) {
+            var sSrc = source.getAttribute("src");
+            if (sSrc) {
+              var sName = decodeURIComponent(sSrc.split("/").pop().split("?")[0]).toLowerCase();
+              if (mp4Map[sName]) source.src = mp4Map[sName];
             }
           });
-        }
+          video.load();
+        });
       });
-    });
 
-    rendition.display();
-
-    document.getElementById("prev").onclick = () => rendition.prev();
-    document.getElementById("next").onclick = () => rendition.next();
+      rendition.display();
+      document.getElementById("prev").onclick = () => rendition.prev();
+      document.getElementById("next").onclick = () => rendition.next();
+    }
   </script>
 </body>
 </html>
