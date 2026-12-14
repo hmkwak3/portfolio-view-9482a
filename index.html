@@ -14,7 +14,6 @@
       width: 100%;
       height: 100%;
       background: #eaeaea;
-      font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif;
       overflow: hidden;
       display: flex;
       flex-direction: column;
@@ -27,6 +26,7 @@
       overflow: hidden;
     }
     #viewer {
+      display: block;
       width: 100%;
       max-width: 960px;
       height: 100%;
@@ -41,7 +41,7 @@
       top: 50%;
       left: 50%;
       transform: translate(-50%, -50%);
-      background: rgba(0, 0, 0, 0.78);
+      background: rgba(0, 0, 0, 0.8);
       color: #ffffff;
       padding: 12px 24px;
       border-radius: 6px;
@@ -67,10 +67,8 @@
       border-radius: 4px;
       background: #444444;
       color: #ffffff;
-      transition: background 0.15s;
     }
     button:hover { background: #666666; }
-    button:active { background: #333333; }
   </style>
 </head>
 <body>
@@ -88,34 +86,11 @@
       var epubBuffer = null;
       var rendition = null;
 
-      var mimeTypes = {
-        ".mp4": "video/mp4",
-        ".ttf": "font/ttf",
-        ".otf": "font/otf",
-        ".woff": "font/woff",
-        ".woff2": "font/woff2"
-      };
-
       function getFileName(rawPath) {
         if (!rawPath) return "";
         var clean = rawPath.split("#")[0].split("?")[0].split("/").pop();
-        try {
-          return decodeURIComponent(clean).toLowerCase();
-        } catch (e) {
-          return clean.toLowerCase();
-        }
-      }
-
-      function replaceFontUrls(cssText) {
-        var updated = cssText;
-        Object.keys(assetMap).forEach(function(fileName) {
-          if (!fileName.endsWith(".mp4")) {
-            var escaped = fileName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            var regex = new RegExp("url\\(\\s*['\"]?[^)'\"]*" + escaped + "['\"]?\\s*\\)", "gi");
-            updated = updated.replace(regex, 'url("' + assetMap[fileName] + '")');
-          }
-        });
-        return updated;
+        try { return decodeURIComponent(clean).toLowerCase(); }
+        catch (e) { return clean.toLowerCase(); }
       }
 
       function handleKeydown(e) {
@@ -127,10 +102,7 @@
       window.addEventListener("keydown", handleKeydown);
 
       fetch("dlr.epub")
-        .then(function(res) {
-          if (!res.ok) throw new Error("dlr.epub 파일을 찾을 수 없습니다 (" + res.status + ")");
-          return res.arrayBuffer();
-        })
+        .then(function(res) { return res.arrayBuffer(); })
         .then(function(buffer) {
           epubBuffer = buffer;
           return JSZip.loadAsync(buffer);
@@ -139,22 +111,15 @@
           var paths = Object.keys(zip.files);
           for (var i = 0; i < paths.length; i++) {
             var path = paths[i];
-            if (zip.files[path].dir) continue;
-            var lower = path.toLowerCase();
-            var ext = Object.keys(mimeTypes).find(function(e) { return lower.endsWith(e); });
-            if (ext) {
+            if (!zip.files[path].dir && path.toLowerCase().endsWith(".mp4")) {
               var blob = await zip.files[path].async("blob");
-              var typedBlob = new Blob([blob], { type: mimeTypes[ext] });
-              var url = URL.createObjectURL(typedBlob);
+              var videoBlob = new Blob([blob], { type: "video/mp4" });
+              var url = URL.createObjectURL(videoBlob);
               var fileName = getFileName(path);
               if (fileName) assetMap[fileName] = url;
             }
           }
           initBook(epubBuffer);
-        })
-        .catch(function(err) {
-          var loader = document.getElementById("loading");
-          if (loader) loader.textContent = "로드 오류: " + err.message;
         });
 
       function initBook(buffer) {
@@ -162,76 +127,50 @@
         rendition = book.renderTo("viewer", {
           width: "100%",
           height: "100%",
+          flow: "paginated",
           allowScriptedContent: true
         });
 
+        // 원본 CSS·자간·폰트 설정은 전혀 건드리지 않고 MP4 영상만 연결
         rendition.hooks.content.register(function(contents) {
           var doc = contents.document;
-
-          // iframe 내부 포커스 상태에서도 방향키 페이지 이동 지원
           doc.addEventListener("keydown", handleKeydown);
 
-          // 1. 내장 폰트 URL 복구 (인라인 style 및 외부 stylesheet 모두 처리)
-          try {
-            var styles = doc.querySelectorAll("style");
-            styles.forEach(function(styleEl) {
-              var replaced = replaceFontUrls(styleEl.textContent);
-              if (replaced !== styleEl.textContent) {
-                styleEl.textContent = replaced;
+          var videos = doc.querySelectorAll("video");
+          for (var i = 0; i < videos.length; i++) {
+            var video = videos[i];
+            video.removeAttribute("controls");
+            video.setAttribute("playsinline", "");
+            video.playsInline = true;
+            video.muted = true;
+
+            var src = video.getAttribute("src");
+            if (src) {
+              var name = getFileName(src);
+              if (assetMap[name] && video.src !== assetMap[name]) {
+                video.src = assetMap[name];
               }
-            });
+            }
 
-            var links = doc.querySelectorAll("link[rel='stylesheet']");
-            links.forEach(function(link) {
-              if (!link.href) return;
-              fetch(link.href)
-                .then(function(r) { return r.text(); })
-                .then(function(cssText) {
-                  var replaced = replaceFontUrls(cssText);
-                  if (replaced !== cssText) {
-                    var injectedStyle = doc.createElement("style");
-                    injectedStyle.textContent = replaced;
-                    doc.head.appendChild(injectedStyle);
-                  }
-                })
-                .catch(function() {});
-            });
-          } catch (e) {}
-
-          // 2. MP4 동영상 연결 (재생바 없이 원본 autoplay/loop 유지)
-          try {
-            var videos = doc.querySelectorAll("video");
-            videos.forEach(function(video) {
-              video.setAttribute("playsinline", "");
-              video.playsInline = true;
-
-              var src = video.getAttribute("src");
-              if (src) {
-                var name = getFileName(src);
-                if (assetMap[name]) video.src = assetMap[name];
-              }
-
-              var sources = video.querySelectorAll("source");
-              sources.forEach(function(source) {
-                var sSrc = source.getAttribute("src");
-                if (sSrc) {
-                  var sName = getFileName(sSrc);
-                  if (assetMap[sName]) source.src = assetMap[sName];
+            var sources = video.querySelectorAll("source");
+            for (var j = 0; j < sources.length; j++) {
+              var source = sources[j];
+              var sSrc = source.getAttribute("src");
+              if (sSrc) {
+                var sName = getFileName(sSrc);
+                if (assetMap[sName] && source.src !== assetMap[sName]) {
+                  source.src = assetMap[sName];
                 }
-              });
-
-              video.load();
-              if (video.hasAttribute("autoplay") || video.autoplay) {
-                video.muted = true;
-                video.play().catch(function() {});
               }
-            });
-          } catch (e) {}
+            }
+
+            video.load();
+            video.play().catch(function() {});
+          }
         });
 
         rendition.display().then(function() {
-          var loader = document.getElementById("loading");
-          if (loader) loader.style.display = "none";
+          document.getElementById("loading").style.display = "none";
         });
 
         document.getElementById("prev").onclick = function() { rendition.prev(); };
