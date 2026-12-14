@@ -21,9 +21,33 @@
     <button id="next">다음 페이지 ▶</button>
   </div>
   <script>
-    
     var book = ePub("dlr.epub");
-    var rendition = book.renderTo("viewer", { width: "100%", height: "100%", allowScriptedContent: true });
+    var rendition = book.renderTo("viewer", {
+      width: "100%",
+      height: "100%",
+      allowScriptedContent: true
+    });
+
+    // EPUB 내부의 video/source 태그를 찾아 실제 재생 가능한 Blob URL로 교체
+    rendition.hooks.content.register(function(contents) {
+      var doc = contents.document;
+      var videos = doc.querySelectorAll("video, source");
+      videos.forEach(function(el) {
+        var src = el.getAttribute("src");
+        if (src && !src.startsWith("http") && !src.startsWith("blob:")) {
+          var resolvedPath = contents.section.canonical(src);
+          book.archive.createUrl(resolvedPath).then(function(blobUrl) {
+            el.setAttribute("src", blobUrl);
+            if (el.tagName.toLowerCase() === "source" && el.parentElement) {
+              el.parentElement.load();
+            } else {
+              el.load();
+            }
+          });
+        }
+      });
+    });
+
     rendition.display();
 
     document.getElementById("prev").onclick = () => rendition.prev();
