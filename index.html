@@ -24,10 +24,14 @@
   </div>
   <script>
     var mp4Map = {};
+    var epubBuffer = null;
 
     fetch("dlr.epub")
       .then(res => res.arrayBuffer())
-      .then(buffer => JSZip.loadAsync(buffer))
+      .then(buffer => {
+        epubBuffer = buffer;
+        return JSZip.loadAsync(buffer);
+      })
       .then(async zip => {
         const files = Object.keys(zip.files);
         for (const path of files) {
@@ -40,7 +44,7 @@
           }
         }
         document.getElementById("status").textContent = "MP4 " + Object.keys(mp4Map).length + "개 감지됨";
-        initBook(buffer);
+        initBook(epubBuffer);
       })
       .catch(err => {
         document.getElementById("status").textContent = "오류: " + err.message;
